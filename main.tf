@@ -74,8 +74,8 @@ resource "azurerm_traffic_manager_profile" "main" {
       error_message = "External and nested endpoints need endpoint_location when traffic_routing_method is Performance."
     }
     precondition {
-      condition     = var.traffic_routing_method != "MultiValue" || length(var.azure_endpoints) == 0
-      error_message = "MultiValue routing does not support azure_endpoints. Use external_endpoints with IP address targets."
+      condition     = var.traffic_routing_method != "MultiValue" || (length(var.azure_endpoints) == 0 && length(var.nested_endpoints) == 0)
+      error_message = "MultiValue routing supports external_endpoints with IP address targets only."
     }
   }
 }
@@ -214,4 +214,22 @@ resource "azurerm_monitor_diagnostic_setting" "main" {
       category = enabled_metric.value
     }
   }
+}
+
+##-----------------------------------------------------------------------------
+## Management Lock - created last, so it is also removed first
+##-----------------------------------------------------------------------------
+resource "azurerm_management_lock" "main" {
+  count      = var.enabled && var.lock != null ? 1 : 0
+  name       = coalesce(var.lock.name, "lock-${var.lock.kind}")
+  scope      = azurerm_traffic_manager_profile.main[0].id
+  lock_level = var.lock.kind
+  notes      = "Managed by Terraform. Protects the Traffic Manager profile and its DNS name."
+
+  depends_on = [
+    azurerm_traffic_manager_azure_endpoint.main,
+    azurerm_traffic_manager_external_endpoint.main,
+    azurerm_traffic_manager_nested_endpoint.main,
+    azurerm_monitor_diagnostic_setting.main,
+  ]
 }

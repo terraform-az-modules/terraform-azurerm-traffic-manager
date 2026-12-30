@@ -32,6 +32,11 @@ run "defaults" {
     condition     = output.fqdn == "traf-test.trafficmanager.net" && output.resource_id != null
     error_message = "Outputs must expose the profile."
   }
+
+  assert {
+    condition     = length(azurerm_management_lock.main) == 0
+    error_message = "No lock must be created by default."
+  }
 }
 
 run "disabled" {
@@ -39,12 +44,13 @@ run "disabled" {
 
   variables {
     enabled             = false
+    lock                = { kind = "CanNotDelete" }
     external_endpoints  = { a = { target = "a.example.com", endpoint_location = "westeurope" } }
     diagnostic_settings = { law = { storage_account_resource_id = "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-test/providers/Microsoft.Storage/storageAccounts/sttest" } }
   }
 
   assert {
-    condition     = length(azurerm_traffic_manager_profile.main) == 0 && length(azurerm_traffic_manager_external_endpoint.main) == 0 && length(azurerm_monitor_diagnostic_setting.main) == 0
+    condition     = length(azurerm_traffic_manager_profile.main) == 0 && length(azurerm_traffic_manager_external_endpoint.main) == 0 && length(azurerm_monitor_diagnostic_setting.main) == 0 && length(azurerm_management_lock.main) == 0
     error_message = "enabled = false must create nothing."
   }
 
@@ -105,8 +111,8 @@ run "all_endpoint_types" {
   }
 
   assert {
-    condition     = length(azurerm_monitor_diagnostic_setting.main["sa"].enabled_log) == 1 && length(azurerm_monitor_diagnostic_setting.main["sa"].enabled_metric) == 1
-    error_message = "Diagnostic settings must send all logs and metrics by default."
+    condition     = one(azurerm_monitor_diagnostic_setting.main["sa"].enabled_log).category == "ProbeHealthStatusEvents" && length(azurerm_monitor_diagnostic_setting.main["sa"].enabled_metric) == 1
+    error_message = "Diagnostic settings must send probe health logs and all metrics by default."
   }
 }
 
@@ -226,4 +232,48 @@ run "rejects_diagnostics_without_destination" {
   command = plan
   variables { diagnostic_settings = { none = {} } }
   expect_failures = [var.diagnostic_settings]
+}
+
+run "lock" {
+  command = apply
+  variables { lock = { kind = "CanNotDelete" } }
+
+  assert {
+    condition     = azurerm_management_lock.main[0].lock_level == "CanNotDelete" && azurerm_management_lock.main[0].name == "lock-CanNotDelete"
+    error_message = "lock must create a management lock on the profile."
+  }
+}
+
+run "rejects_unknown_lock_kind" {
+  command = plan
+  variables { lock = { kind = "Delete" } }
+  expect_failures = [var.lock]
+}
+
+run "rejects_multivalue_nested_endpoint" {
+  command = plan
+  variables {
+    traffic_routing_method = "MultiValue"
+    max_return             = 1
+    nested_endpoints       = { a = { target_resource_id = "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-test/providers/Microsoft.Network/trafficManagerProfiles/child" } }
+  }
+  expect_failures = [azurerm_traffic_manager_profile.main]
+}
+
+run "rejects_subnet_without_last_or_scope" {
+  command = plan
+  variables {
+    traffic_routing_method = "Subnet"
+    external_endpoints     = { a = { target = "a.example.com", subnets = [{ first = "192.0.2.0" }] } }
+  }
+  expect_failures = [var.external_endpoints]
+}
+
+run "rejects_subnet_with_last_and_scope" {
+  command = plan
+  variables {
+    traffic_routing_method = "Subnet"
+    external_endpoints     = { a = { target = "a.example.com", subnets = [{ first = "192.0.2.0", last = "192.0.2.9", scope = 24 }] } }
+  }
+  expect_failures = [var.external_endpoints]
 }
