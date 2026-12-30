@@ -240,7 +240,7 @@ Azure endpoints (public IPs, app services and other Azure resources), keyed by a
 - `priority` - (Optional) Order for `Priority` routing, 1 to 1000, unique across all endpoints. Required for `Priority` routing.
 - `geo_mappings` - (Optional) Region codes for `Geographic` routing, e.g. `WORLD`, `GEO-EU`, `DE`. Required for `Geographic` routing.
 - `custom_headers` - (Optional) Headers sent with the health probe, as name => value.
-- `subnets` - (Optional) Client address ranges for `Subnet` routing. Set `first` with either `last` or `scope`.
+- `subnets` - (Optional) Client address ranges for `Subnet` routing. Set `first` with exactly one of `last` (end address) or `scope` (prefix length, e.g. `24`).
 EOT
 
   validation {
@@ -251,6 +251,11 @@ EOT
   validation {
     condition     = alltrue([for e in var.azure_endpoints : e.priority == null ? true : e.priority >= 1 && e.priority <= 1000 && floor(e.priority) == e.priority])
     error_message = "azure_endpoints[*].priority must be a whole number between 1 and 1000."
+  }
+
+  validation {
+    condition     = alltrue(flatten([for e in var.azure_endpoints : [for r in e.subnets : (r.last == null) != (r.scope == null)]]))
+    error_message = "azure_endpoints[*].subnets entries need exactly one of last or scope."
   }
 }
 
@@ -285,7 +290,7 @@ External endpoints (hosts outside this Azure subscription, or IP addresses for `
 - `priority` - (Optional) Order for `Priority` routing, 1 to 1000, unique across all endpoints. Required for `Priority` routing.
 - `geo_mappings` - (Optional) Region codes for `Geographic` routing, e.g. `WORLD`, `GEO-EU`, `DE`. Required for `Geographic` routing.
 - `custom_headers` - (Optional) Headers sent with the health probe, as name => value.
-- `subnets` - (Optional) Client address ranges for `Subnet` routing. Set `first` with either `last` or `scope`.
+- `subnets` - (Optional) Client address ranges for `Subnet` routing. Set `first` with exactly one of `last` (end address) or `scope` (prefix length, e.g. `24`).
 EOT
 
   validation {
@@ -296,6 +301,11 @@ EOT
   validation {
     condition     = alltrue([for e in var.external_endpoints : e.priority == null ? true : e.priority >= 1 && e.priority <= 1000 && floor(e.priority) == e.priority])
     error_message = "external_endpoints[*].priority must be a whole number between 1 and 1000."
+  }
+
+  validation {
+    condition     = alltrue(flatten([for e in var.external_endpoints : [for r in e.subnets : (r.last == null) != (r.scope == null)]]))
+    error_message = "external_endpoints[*].subnets entries need exactly one of last or scope."
   }
 }
 
@@ -334,7 +344,7 @@ Nested endpoints (other Traffic Manager profiles), keyed by any static name.
 - `priority` - (Optional) Order for `Priority` routing, 1 to 1000, unique across all endpoints. Required for `Priority` routing.
 - `geo_mappings` - (Optional) Region codes for `Geographic` routing, e.g. `WORLD`, `GEO-EU`, `DE`. Required for `Geographic` routing.
 - `custom_headers` - (Optional) Headers sent with the health probe, as name => value.
-- `subnets` - (Optional) Client address ranges for `Subnet` routing. Set `first` with either `last` or `scope`.
+- `subnets` - (Optional) Client address ranges for `Subnet` routing. Set `first` with exactly one of `last` (end address) or `scope` (prefix length, e.g. `24`).
 EOT
 
   validation {
@@ -345,6 +355,11 @@ EOT
   validation {
     condition     = alltrue([for e in var.nested_endpoints : e.priority == null ? true : e.priority >= 1 && e.priority <= 1000 && floor(e.priority) == e.priority])
     error_message = "nested_endpoints[*].priority must be a whole number between 1 and 1000."
+  }
+
+  validation {
+    condition     = alltrue(flatten([for e in var.nested_endpoints : [for r in e.subnets : (r.last == null) != (r.scope == null)]]))
+    error_message = "nested_endpoints[*].subnets entries need exactly one of last or scope."
   }
 
   validation {
@@ -359,8 +374,8 @@ EOT
 variable "diagnostic_settings" {
   type = map(object({
     name                                     = optional(string)
-    log_categories                           = optional(set(string), [])
-    log_groups                               = optional(set(string), ["allLogs"])
+    log_categories                           = optional(set(string), ["ProbeHealthStatusEvents"])
+    log_groups                               = optional(set(string), [])
     metric_categories                        = optional(set(string), ["AllMetrics"])
     log_analytics_destination_type           = optional(string)
     workspace_resource_id                    = optional(string)
@@ -375,8 +390,8 @@ variable "diagnostic_settings" {
 Diagnostic settings for the Traffic Manager profile, keyed by any static name. Each needs at least one destination.
 
 - `name` - (Optional) Setting name. Defaults to a name built from the profile name and the key.
-- `log_categories` - (Optional) Log categories, e.g. `ProbeHealthStatusEvents`. Default `[]`.
-- `log_groups` - (Optional) Log category groups. Default `["allLogs"]`. Set `[]` when using `log_categories`.
+- `log_categories` - (Optional) Log categories. Default `["ProbeHealthStatusEvents"]`, the only category Traffic Manager has.
+- `log_groups` - (Optional) Log category groups. Default `[]`. Set `log_categories = []` when using groups.
 - `metric_categories` - (Optional) Metric categories. Default `["AllMetrics"]`.
 - `log_analytics_destination_type` - (Optional) `Dedicated` or `AzureDiagnostics`. Unset leaves the choice to Azure.
 - `workspace_resource_id` - (Optional) Log Analytics workspace ID.
@@ -396,5 +411,27 @@ EOT
   validation {
     condition     = alltrue([for v in var.diagnostic_settings : v.log_analytics_destination_type == null ? true : contains(["Dedicated", "AzureDiagnostics"], v.log_analytics_destination_type)])
     error_message = "diagnostic_settings[*].log_analytics_destination_type must be Dedicated or AzureDiagnostics."
+  }
+}
+
+##-----------------------------------------------------------------------------
+## Management Lock Variables
+##-----------------------------------------------------------------------------
+variable "lock" {
+  type = object({
+    kind = string
+    name = optional(string)
+  })
+  default     = null
+  description = <<EOT
+Management lock on the Traffic Manager profile. Default `null` (no lock). Remove the lock before removing endpoints or destroying the profile.
+
+- `kind` - (Required) `CanNotDelete` or `ReadOnly`. `ReadOnly` also blocks changes to the profile and its endpoints.
+- `name` - (Optional) Lock name. Defaults to `lock-<kind>`.
+EOT
+
+  validation {
+    condition     = var.lock == null ? true : contains(["CanNotDelete", "ReadOnly"], var.lock.kind)
+    error_message = "lock.kind must be CanNotDelete or ReadOnly."
   }
 }
