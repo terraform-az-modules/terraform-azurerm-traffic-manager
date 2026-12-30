@@ -1,0 +1,70 @@
+name: Terraform Azure Traffic Manager
+
+intro: |-
+  With our comprehensive DevOps toolkit - streamline operations, automate workflows, enhance collaboration and deploy with confidence.
+
+badges_text: "Latest Release | tfsec | License | Changelog"
+
+about: |-
+  Terraform module to create and manage Traffic Manager on Azure.
+
+license: "APACHE"
+
+github_repo: terraform-az-modules/terraform-azurerm-traffic-manager
+
+badges:
+  - name: "Terraform"
+    image: "https://img.shields.io/badge/Terraform-v1.10.0-green"
+    url: "https://www.terraform.io"
+
+  - name: "Licence"
+    image: "https://img.shields.io/badge/License-APACHE-blue.svg"
+    url: "LICENSE"
+
+prerequisites:
+  - name: Terraform
+    url: https://learn.hashicorp.com/terraform/getting-started/install.html
+    version: ">= 1.10.0"
+
+providers:
+  - name: azurerm
+    url: https://registry.terraform.io/providers/hashicorp/azurerm/latest
+    version: ">= 4.31.0"
+
+description: |-
+  Terraform module to create and manage Traffic Manager on Azure.
+
+usage: |-
+  The module creates one Traffic Manager profile with any mix of Azure, external and nested endpoints.
+
+  | `traffic_routing_method` | What each endpoint needs |
+  |---|---|
+  | `Performance` (default) | `endpoint_location` on external and nested endpoints |
+  | `Priority` | A unique `priority` |
+  | `Weighted` | `weight` (default `1`) |
+  | `Geographic` | `geo_mappings` |
+  | `Subnet` | `subnets`; an endpoint without any is the fallback |
+  | `MultiValue` | External endpoints with IP address targets, plus `max_return` on the profile |
+
+  ### Example
+
+  ```hcl
+  module "traffic_manager" {
+    source  = "terraform-az-modules/traffic-manager/azurerm"
+    version = "x.x.x"
+
+    name                = "app"
+    environment         = "qa"
+    location            = "canadacentral"
+    resource_group_name = module.resource_group.resource_group_name
+
+    traffic_routing_method = "Priority"
+
+    external_endpoints = {
+      primary   = { target = "primary.example.com", priority = 1 }
+      secondary = { target = "secondary.example.com", priority = 2 }
+    }
+  }
+  ```
+
+  Health probes use HTTPS on port 443 and path `/` unless `monitor_config` says otherwise.
